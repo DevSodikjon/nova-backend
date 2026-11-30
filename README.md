@@ -70,9 +70,14 @@ npm run dev              # → http://localhost:4000
 curl localhost:4000/health          # process tirikmi
 curl localhost:4000/health/ready    # DB ham javob beradimi
 
+npm test                                    # birlik testlari (DB kerak emas)
 npm run token -- email@example.com parol    # haqiqiy ID token oladi
-./scripts/smoke.sh email@example.com parol  # auth oqimini to'liq sinaydi
+./scripts/smoke.sh email@example.com parol  # API oqimini to'liq sinaydi
 ```
+
+`smoke.sh` haqiqiy token bilan auth, profil, manzil, savat va wishlist
+oqimini uchdan-uchiga tekshiradi — narxni mijoz tomonidan aldashga urinish ham
+shu yerda sinaladi.
 
 ## Endpointlar
 
@@ -90,8 +95,19 @@ npm run token -- email@example.com parol    # haqiqiy ID token oladi
 | POST | `/api/me/addresses` | Yangi manzil |
 | PATCH | `/api/me/addresses/:id` | Manzilni o'zgartirish |
 | DELETE | `/api/me/addresses/:id` | Manzilni o'chirish |
+| GET | `/api/cart` | Savat + serverda hisoblangan summa |
+| POST | `/api/cart` | Qo'shish (mavjud qatorga miqdor qo'shiladi) |
+| PATCH | `/api/cart/:variantId` | Miqdorni belgilash |
+| DELETE | `/api/cart/:variantId` | Qatorni olib tashlash |
+| DELETE | `/api/cart` | Savatni bo'shatish |
+| POST | `/api/cart/merge` | localStorage savatini ko'chirish |
+| GET | `/api/wishlist` | Saqlanganlar: to'liq kartalar + `ids` |
+| POST | `/api/wishlist` | Qo'shish (takroriy bosish xato bermaydi) |
+| DELETE | `/api/wishlist/:productId` | Olib tashlash |
+| POST | `/api/wishlist/merge` | localStorage ro'yxatini ko'chirish |
 
-`/api/me*` endpointlari `Authorization: Bearer <firebase-id-token>` talab qiladi.
+`/api/me*`, `/api/cart*` va `/api/wishlist*` endpointlari
+`Authorization: Bearer <firebase-id-token>` talab qiladi.
 Katalog (`/api/products`, `/api/categories`, `/api/filters`) ommaviy — token kerak emas.
 
 ### Katalog so'rovlari
@@ -137,6 +153,9 @@ src/
     prisma.ts          DB client (pg driver adapter)
     errors.ts          AppError va yordamchilar
     logger.ts          pino
+    pricing.ts         Pul qoidalari: soliq, yetkazish, jami
+    cart.ts            Savat mantiqi (zaxira chegarasi, muammolar)
+    catalog.ts         Mahsulotni javobga aylantirish, zaxira holati
   middleware/
     auth.ts            requireAuth / requireUser / requireRole
     validate.ts        Zod bilan kirish tekshiruvi
@@ -144,10 +163,18 @@ src/
   routes/
     health.ts
     me.ts
+    products.ts
+    catalog.ts
+    cart.ts
+    wishlist.ts
+tests/                 Birlik testlari (vitest) — DB'ga ulanmaydi
 scripts/
   get-token.ts         Test uchun haqiqiy ID token
-  smoke.sh             Auth oqimini uchdan-uchiga sinash
+  smoke.sh             API oqimini uchdan-uchiga sinash
 ```
+
+Testlar `tests/` da, chunki `src/**` build'ga tushadi — `tsconfig.build.json`
+ularni chiqarib tashlaydi, `npm run typecheck` esa baribir tekshiradi.
 
 ## Qabul qilingan qarorlar
 
@@ -192,10 +219,56 @@ brauzerda o'zgartirib bo'lardi.
 (aynan "Navy rangning M o'lchami"), `buildWhere` dagi `AND` bitta `some`
 shartiga birlashtiriladi.
 
+## Savat va saqlanganlar
+
+Ikkisi ham DB'da, foydalanuvchiga bog'langan holda turadi. `localStorage`da
+savat boshqa qurilmada yo'qolardi va brauzerda tahrirlanardi — "3 dona"ni
+"300 dona" qilib yozib qo'yish mumkin edi.
+
+**Pul serverda hisoblanadi.** Soliq (8%), yetkazish ($15, $150 dan oshsa bepul)
+va jami summa `src/lib/pricing.ts` da. Qiymatlar frontend'dagi `lib/card.ts`
+bilan bir xil, lekin endi javobda server aytgan raqam keladi. Mijoz tanasida
+`unitPrice` yuborsa, Zod uni jimgina tashlab yuboradi.
+
+Bo'sh savatda yetkazish puli 0. Frontend'da bu $15 ko'rsatardi, chunki
+`0 < 150` sharti to'g'ri edi.
+
+**Qator kaliti — `variantId`.** Frontend savat qatorini `(productId, color, size)`
+uchligi bilan belgilardi; DB'da `variants` jadvalida shu uchlik allaqachon unique,
+demak bitta id yetarli. Eski format ham qabul qilinadi (`productId + color + size`),
+shuning uchun localStorage'dagi savatni ko'chirish uchun alohida konvertor
+kerak emas — `POST /api/cart/merge` o'zi tushunadi.
+
+**Zaxiradan oshsa xato emas, chegara.** "3 ta qo'shaman" degan odamga 2 ta
+qolganini aytish, savatini bo'sh qoldirishdan foydali: miqdor zaxiraga
+tenglashadi va javobda `result.adjusted: true` keladi. Umuman tugagan bo'lsa —
+409. Chegaralash tranzaksiya ichida bajariladi, chunki "borini o'qib, ustiga
+qo'shib, chegaraga solish" uch qadam.
+
+**Savatdagi muammolar qatorni o'chirmaydi.** Mahsulot sotuvdan chiqishi yoki
+zaxira kamayishi mumkin. Bunda qator `issue` oladi
+(`UNAVAILABLE` · `OUT_OF_STOCK` · `QTY_EXCEEDS_STOCK`), `checkoutReady: false`
+bo'ladi, lekin ko'rsatilgan summa jimgina o'zgarmaydi — qoida bitta: savatda
+nima bo'lsa, summa shuni qo'shadi. Nimani tuzatish kerakligini `issues` aytadi.
+
+**Har javobda butun savat qaytadi.** Frontend o'z holatini qaytadan
+hisoblamasin, serverdagi haqiqatni olsin: ikki tab ochilsa yoki so'rov
+yo'qolsa, qisman javob bilan holat ajrab ketardi.
+
+**Wishlist'da `toggle` yo'q**, `POST` va `DELETE` bor. Qaysi biri kerakligini
+frontend biladi — javobdagi `ids` unda allaqachon turadi. `POST` ikki marta
+kelsa xato bermaydi (`upsert`): sekin tarmoqda yurakchani ikki marta bosish
+oddiy hol.
+
+Sotuvdan chiqarilgan mahsulot wishlist javobiga tushmaydi, lekin yozuv DB'da
+qoladi — mahsulot qaytsa, odamning saqlagani ham qaytadi.
+
 ## Keyingi qadamlar
 
-- [ ] Savat va wishlist (localStorage o'rniga)
+- [x] Savat va wishlist (localStorage o'rniga)
 - [ ] Checkout: tranzaksiya ichida zaxira kamayishi, serverda narx hisobi
+      (`lib/pricing.ts` tayyor — `computeTotals` yetkazish usulini ham oladi)
 - [ ] Buyurtmalar tarixi va holat kuzatuvi
 - [ ] Admin endpointlari (`requireAdmin` tayyor)
-- [ ] Testlar (vitest o'rnatilgan) va OpenAPI hujjat
+- [ ] Testlar: pul va savat mantiqi qoplangan, route'lar hali yo'q
+- [ ] OpenAPI hujjat

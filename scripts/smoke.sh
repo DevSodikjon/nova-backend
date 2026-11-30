@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Auth oqimini uchdan-uchiga sinaydi.
+# API oqimini uchdan-uchiga sinaydi: auth, profil, manzil, savat, wishlist.
 #
 #   ./scripts/smoke.sh <email> <parol>            — mavjud akkaunt
 #   ./scripts/smoke.sh <email> <parol> --signup   — yangi akkaunt yaratadi
@@ -33,7 +33,7 @@ check() {
   LAST_BODY="$body"
 }
 
-printf '\n\033[1mNova auth sinovi\033[0m — %s\n\n' "$BASE"
+printf '\n\033[1mNova API sinovi\033[0m — %s\n\n' "$BASE"
 
 # ── 1. Server ──────────────────────────────────────────────────────
 echo "Server:"
@@ -103,6 +103,150 @@ if [ -n "$ADDR_ID" ]; then
   check 200 "PATCH o'z manzilim" -X PATCH "${AUTH[@]}" "${JSON[@]}" \
     -d '{"city":"Brooklyn"}' "$BASE/api/me/addresses/$ADDR_ID"
   check 204 "DELETE o'z manzilim (tozalash)" -X DELETE "${AUTH[@]}" "$BASE/api/me/addresses/$ADDR_ID"
+fi
+
+# ── 6. Savat ───────────────────────────────────────────────────────
+echo
+echo "Savat:"
+check 401 "GET /api/cart tokensiz" "$BASE/api/cart"
+
+# Haqiqiy variant katalogdan olinadi — qo'lda yozilgan id eskiradi
+CATALOG=$(curl -s -m 10 "$BASE/api/products?limit=1" | node -e '
+let s = "";
+process.stdin.on("data", (d) => (s += d)).on("end", () => {
+  const p = JSON.parse(s).products?.[0];
+  const v = p?.variants?.find((x) => x.stock > 1);
+  if (!v) { process.exit(1); }
+  console.log([p.id, v.id, v.color, v.size, v.stock, p.price].join("\n"));
+});')
+
+if [ -z "$CATALOG" ]; then
+  printf $'  \033[31m✗\033[0m katalogdan variant olinmadi — seed ishga tushganmi?\n'
+  fail=$((fail + 1))
+else
+  PRODUCT_ID=$(sed -n 1p <<<"$CATALOG")
+  VARIANT_ID=$(sed -n 2p <<<"$CATALOG")
+  COLOR=$(sed -n 3p <<<"$CATALOG")
+  SIZE=$(sed -n 4p <<<"$CATALOG")
+  STOCK=$(sed -n 5p <<<"$CATALOG")
+  PRICE=$(sed -n 6p <<<"$CATALOG")
+  printf '  variant: %s · %s/%s · zaxira %s · $%s\n' "$PRODUCT_ID" "$COLOR" "$SIZE" "$STOCK" "$PRICE"
+
+  # Avvalgi sinovdan qolgani bo'lmasin
+  check 200 "DELETE /api/cart (boshlanishida tozalash)" -X DELETE "${AUTH[@]}" "$BASE/api/cart"
+
+  check 201 "POST /api/cart (variantId bilan, 2 dona)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"variantId\":\"$VARIANT_ID\",\"qty\":2}" "$BASE/api/cart"
+
+  check 201 "POST /api/cart (yana 1 → miqdor qo'shiladi)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"variantId\":\"$VARIANT_ID\",\"qty\":1}" "$BASE/api/cart"
+  case "$LAST_BODY" in
+    *'"count":3'*) printf $'      \033[32m✓\033[0m miqdor qo\'shildi (2+1=3)\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m✗\033[0m miqdor qo\'shilmadi\n'; fail=$((fail+1));;
+  esac
+
+  check 201 "POST /api/cart (productId+color+size)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"productId\":\"$PRODUCT_ID\",\"color\":\"$COLOR\",\"size\":\"$SIZE\",\"qty\":1}" "$BASE/api/cart"
+  case "$LAST_BODY" in
+    *'"count":4'*) printf $'      \033[32m✓\033[0m bir xil variantga tushdi (yangi qator ochilmadi)\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m✗\033[0m alohida qator ochildi\n'; fail=$((fail+1));;
+  esac
+
+  check 422 "POST /api/cart (qty: 0 → rad)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"variantId\":\"$VARIANT_ID\",\"qty\":0}" "$BASE/api/cart"
+
+  check 422 "POST /api/cart (bo'sh tana → rad)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d '{}' "$BASE/api/cart"
+
+  check 404 "POST /api/cart (yo'q variant)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d '{"variantId":"soxta-variant-12345","qty":1}' "$BASE/api/cart"
+
+  check 201 "POST /api/cart (zaxiradan ko'p → chegaralanadi)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"variantId\":\"$VARIANT_ID\",\"qty\":99}" "$BASE/api/cart"
+  case "$LAST_BODY" in
+    *"\"count\":$STOCK"*) printf $'      \033[32m✓\033[0m zaxiraga tenglashtirildi (%s)\n' "$STOCK"; pass=$((pass+1));;
+    *) printf $'      \033[31m✗\033[0m zaxiradan oshib ketdi\n'; fail=$((fail+1));;
+  esac
+
+  check 200 "PATCH /api/cart/:variantId (qty = 1)" -X PATCH "${AUTH[@]}" "${JSON[@]}" \
+    -d '{"qty":1}' "$BASE/api/cart/$VARIANT_ID"
+
+  check 404 "PATCH /api/cart (savatda yo'q variant)" -X PATCH "${AUTH[@]}" "${JSON[@]}" \
+    -d '{"qty":1}' "$BASE/api/cart/soxta-variant-12345"
+
+  # Narxni mijoz aytmaydi: yuborilgan unitPrice/price jimgina tashlanadi
+  check 201 "POST /api/cart (narxni aldashga urinish)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"variantId\":\"$VARIANT_ID\",\"qty\":1,\"unitPrice\":1,\"price\":1,\"lineTotal\":1}" \
+    "$BASE/api/cart"
+  check 200 "GET /api/cart" "${AUTH[@]}" "$BASE/api/cart"
+  EXPECTED_SUBTOTAL=$(node -e "console.log(Math.round($PRICE * 2 * 100) / 100)")
+  case "$LAST_BODY" in
+    *"\"subtotal\":$EXPECTED_SUBTOTAL"*) printf $'      \033[32m✓\033[0m subtotal serverda hisoblandi ($%s), yuborilgan narx e\'tiborsiz\n' "$EXPECTED_SUBTOTAL"; pass=$((pass+1));;
+    *) printf $'      \033[31m✗ XAVF: subtotal kutilgandan farq qiladi (kutilgan %s)\033[0m\n' "$EXPECTED_SUBTOTAL"; fail=$((fail+1));;
+  esac
+  case "$LAST_BODY" in
+    *'"tax":'*'"total":'*'"checkoutReady":'*) printf $'      \033[32m✓\033[0m javobda soliq, jami va checkoutReady bor\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m✗\033[0m javobda summa maydonlari yo\'q\n'; fail=$((fail+1));;
+  esac
+
+  check 200 "GET /api/me (stats savatni ko'rsatadi)" "${AUTH[@]}" "$BASE/api/me"
+  case "$LAST_BODY" in
+    *'"cartItems":2'*) printf $'      \033[32m✓\033[0m stats.cartItems = 2\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m✗\033[0m stats.cartItems mos emas\n'; fail=$((fail+1));;
+  esac
+
+  check 200 "DELETE /api/cart/:variantId" -X DELETE "${AUTH[@]}" "$BASE/api/cart/$VARIANT_ID"
+  check 404 "DELETE /api/cart/:variantId (ikkinchi marta)" -X DELETE "${AUTH[@]}" "$BASE/api/cart/$VARIANT_ID"
+
+  check 200 "POST /api/cart/merge (localStorage savati)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"items\":[{\"productId\":\"$PRODUCT_ID\",\"color\":\"$COLOR\",\"size\":\"$SIZE\",\"qty\":1},{\"productId\":\"yoq-mahsulot\",\"color\":\"Navy\",\"size\":\"M\",\"qty\":1}]}" \
+    "$BASE/api/cart/merge"
+  case "$LAST_BODY" in
+    *'"merged":1'*) printf $'      \033[32m✓\033[0m yaroqli qator ko\'chdi, yaroqsizi butun so\'rovni yiqitmadi\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m✗\033[0m merge natijasi kutilgandek emas\n'; fail=$((fail+1));;
+  esac
+
+  check 200 "DELETE /api/cart (tozalash)" -X DELETE "${AUTH[@]}" "$BASE/api/cart"
+  case "$LAST_BODY" in
+    *'"count":0'*) printf $'      \033[32m✓\033[0m savat bo\'shadi\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m✗\033[0m savat bo\'shamadi\n'; fail=$((fail+1));;
+  esac
+
+  # ── 7. Saqlanganlar ──────────────────────────────────────────────
+  echo
+  echo "Saqlanganlar (wishlist):"
+  check 401 "GET /api/wishlist tokensiz" "$BASE/api/wishlist"
+
+  check 201 "POST /api/wishlist" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"productId\":\"$PRODUCT_ID\"}" "$BASE/api/wishlist"
+
+  check 201 "POST /api/wishlist (ikkinchi marta → xato yo'q)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"productId\":\"$PRODUCT_ID\"}" "$BASE/api/wishlist"
+  case "$LAST_BODY" in
+    *'"count":1'*) printf $'      \033[32m✓\033[0m dublikat yaratilmadi\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m✗\033[0m dublikat paydo bo\'ldi\n'; fail=$((fail+1));;
+  esac
+
+  check 404 "POST /api/wishlist (yo'q mahsulot)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d '{"productId":"yoq-mahsulot-12345"}' "$BASE/api/wishlist"
+
+  check 200 "GET /api/wishlist" "${AUTH[@]}" "$BASE/api/wishlist"
+  case "$LAST_BODY" in
+    *"\"$PRODUCT_ID\""*) printf $'      \033[32m✓\033[0m ro\'yxatda mahsulot bor (ids + to\'liq karta)\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m✗\033[0m ro\'yxat bo\'sh\n'; fail=$((fail+1));;
+  esac
+
+  check 200 "DELETE /api/wishlist/:productId" -X DELETE "${AUTH[@]}" "$BASE/api/wishlist/$PRODUCT_ID"
+  check 404 "DELETE /api/wishlist (ikkinchi marta)" -X DELETE "${AUTH[@]}" "$BASE/api/wishlist/$PRODUCT_ID"
+
+  check 200 "POST /api/wishlist/merge" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"productIds\":[\"$PRODUCT_ID\",\"yoq-mahsulot\"]}" "$BASE/api/wishlist/merge"
+  case "$LAST_BODY" in
+    *'"merged":1'*'"skipped":["yoq-mahsulot"]'*) printf $'      \033[32m✓\033[0m yaroqsiz slug skipped da aytildi\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m✗\033[0m merge natijasi kutilgandek emas\n'; fail=$((fail+1));;
+  esac
+
+  check 200 "DELETE /api/wishlist/:productId (tozalash)" -X DELETE "${AUTH[@]}" "$BASE/api/wishlist/$PRODUCT_ID"
 fi
 
 # ── Natija ─────────────────────────────────────────────────────────

@@ -23,7 +23,8 @@
     "src/**/*.ts",
     "prisma/**/*.ts",
     "scripts/**/*.ts",
-    "prisma.config.ts"
+    "prisma.config.ts",
+    "tests/**/*.ts"
   ],
   "exclude": [
     "node_modules",

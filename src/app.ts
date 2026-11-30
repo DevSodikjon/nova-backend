@@ -11,6 +11,8 @@ import { healthRouter } from "./routes/health.js";
 import { meRouter } from "./routes/me.js";
 import { productsRouter } from "./routes/products.js";
 import { catalogRouter } from "./routes/catalog.js";
+import { cartRouter } from "./routes/cart.js";
+import { wishlistRouter } from "./routes/wishlist.js";
 
 export function createApp() {
   const app = express();
@@ -57,6 +59,9 @@ export function createApp() {
   app.use("/api", productsRouter);
   app.use("/api", catalogRouter);
   app.use("/api/me", meRouter);
+  // Savat va saqlanganlar: egasi bor resurslar, token talab qiladi
+  app.use("/api/cart", cartRouter);
+  app.use("/api/wishlist", wishlistRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
