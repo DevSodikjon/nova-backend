@@ -110,18 +110,24 @@ echo
 echo "Savat:"
 check 401 "GET /api/cart tokensiz" "$BASE/api/cart"
 
-# Haqiqiy variant katalogdan olinadi — qo'lda yozilgan id eskiradi
+# Haqiqiy variant katalogdan olinadi — qo'lda yozilgan id eskiradi.
+# Zaxirasi eng ko'p variant tanlanadi va kamida 4 ta bo'lishi talab qiladi:
+# sinov ketma-ketligi 2+1+1 = 4 donaga yetadi, undan kam bo'lsa kod miqdorni
+# to'g'ri chegaralaydi, sinov esa buni "yiqildi" deb ko'rsatadi.
+#
+# DIQQAT: node scripti bitta apostrofli satr ichida — ichida apostrof
+# ISHLATILMAYDI, aks holda satr uzilib ketadi. Izohlar shu yerda, tashqarida.
 CATALOG=$(curl -s -m 10 "$BASE/api/products?limit=1" | node -e '
 let s = "";
 process.stdin.on("data", (d) => (s += d)).on("end", () => {
   const p = JSON.parse(s).products?.[0];
-  const v = p?.variants?.find((x) => x.stock > 1);
-  if (!v) { process.exit(1); }
+  const v = [...(p?.variants ?? [])].sort((a, b) => b.stock - a.stock)[0];
+  if (!v || v.stock < 4) { process.exit(1); }
   console.log([p.id, v.id, v.color, v.size, v.stock, p.price].join("\n"));
 });')
 
 if [ -z "$CATALOG" ]; then
-  printf $'  \033[31m✗\033[0m katalogdan variant olinmadi — seed ishga tushganmi?\n'
+  printf $'  \033[31m✗\033[0m zaxirasi ≥ 4 bo\'lgan variant topilmadi — seed ishga tushganmi?\n'
   fail=$((fail + 1))
 else
   PRODUCT_ID=$(sed -n 1p <<<"$CATALOG")
