@@ -313,10 +313,12 @@ terib, qaysi buyurtma mavjudligini bilib olish mumkin edi.
 - [x] Savat va wishlist (localStorage o'rniga)
 - [x] Checkout: tranzaksiya ichida zaxira kamayishi, serverda narx hisobi
 - [x] Buyurtmalar tarixi (`GET /api/orders`, `GET /api/orders/:id`)
-- [ ] Frontend'ni ulash: `POST /api/orders`, `data/checkout.ts` va
-      `data/orders.ts` mock'larini olib tashlash
-- [ ] Buyurtma holatini kuzatish: admin bosqichni o'zgartirsa `OrderEvent`
-- [ ] Admin endpointlari (`requireAdmin` tayyor)
+- [x] Frontend'ni ulash: checkout `POST /api/orders` ga ketadi,
+      `data/checkout.ts`, `data/orders.ts` va `data/products.ts` o'chdi
+- [ ] Buyurtma holatini kuzatish va admin endpointlari (`requireAdmin`
+      tayyor) — ATAYLAB kechiktirilgan: admin paneli qurilganda ikkisi
+      birga loyihalanadi. Shu sababli buyurtma `PLACED` da qotib qoladi
+      va frontend'dagi timeline'ning faqat birinchi nuqtasi yonadi.
 - [ ] To'lov (Stripe) — `paidAt` va `payment*` maydonlari tayyor turibdi
 - [ ] Testlar: pul, savat va buyurtma mantiqi qoplangan, route'lar hali yo'q
 - [ ] OpenAPI hujjat
