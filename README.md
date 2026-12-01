@@ -263,12 +263,60 @@ oddiy hol.
 Sotuvdan chiqarilgan mahsulot wishlist javobiga tushmaydi, lekin yozuv DB'da
 qoladi — mahsulot qaytsa, odamning saqlagani ham qaytadi.
 
+## Checkout va buyurtmalar
+
+`POST /api/orders` bitta tranzaksiyada beshta ishni bajaradi: savatni o'qiydi,
+har qatorni qayta tekshiradi, savatni bo'shatadi, zaxirani kamaytiradi va
+buyurtmani yozadi. Oraliqda biror shart buzilsa hammasi orqaga qaytadi —
+"pul hisoblandi, lekin zaxira kamaymadi" degan holat bo'lmaydi.
+
+**Mijoz summa yubormaydi.** Tanada faqat `deliveryId`, manzil va email bor.
+Narx DB'dagi mahsulotdan, yetkazish puli esa serverdagi ro'yxatdan olinadi
+(`src/lib/delivery.ts`). Ro'yxat frontend'dagi `data/checkout.ts` dan shu
+yerga ko'chdi: aks holda "next-day ni tanlab, narxini 0 deb yuborish" mumkin
+edi. Bepul yetkazish faqat standart usulga tegishli.
+
+**Zaxira shartli yangilash bilan kamayadi:**
+`updateMany({ where: { id, stock: { gte: qty } }, data: { decrement } })`.
+Shartni DB o'zi tekshirgani uchun "o'qidim, yetarli edi" bilan "kamaytirdim"
+orasiga boshqa buyurtma tushib ketolmaydi. 0 ta qator yangilansa — kimdir
+ulgurgan, tranzaksiya to'xtaydi.
+
+**Ikki marta bosishdan himoya savatning o'zi.** Savat tranzaksiya ichida
+bo'shaydi; ikkinchi so'rov o'sha qatorlarni kutadi, birinchisi commit
+qilgach 0 ta o'chiradi va to'xtaydi. Ya'ni bitta savatdan ikkita buyurtma
+chiqmaydi — buning uchun alohida idempotency jadvali kerak emas.
+
+**Buyurtma qatorlari — nusxa.** `OrderItem` da nom, rang, o'lcham, rasm va
+narx o'sha paytdagi holicha yoziladi. Mahsulot keyin o'chirilsa yoki narxi
+o'zgarsa ham buyurtma o'qiladi va odam to'lagan summa o'zgarmaydi. Shu
+sababli javobdagi summa qayta hisoblanmaydi, DB ustunlaridan olinadi.
+
+**To'lov hali ulanmagan.** Buyurtma `PLACED` holatida, `paidAt` bo'sh
+yaratiladi. Karta raqami, muddati va CVC serverga umuman kelmaydi —
+frontend ularni tekshiradi va tashlab yuboradi. Ixtiyoriy `payment` maydoni
+faqat ko'rsatish uchun: `last4` aynan to'rt raqam bo'lishi shart, aks holda
+to'liq karta raqamini shu maydonga tiqib yuborish mumkin bo'lardi. Stripe
+qo'shilganda `paidAt` va holat oqimi shu zaminning ustiga tushadi.
+
+**Id `NVA-10482` ko'rinishida**, tasodifiy besh raqam. Oldindan "band
+emasmi" deb tekshirish yordam bermaydi (tekshiruv bilan yozuv orasiga
+boshqa so'rov tushadi), shuning uchun unique cheklov ishlaydi va P2002
+kelganda yangi id bilan qayta uriniladi.
+
+`GET /api/orders` tarixni betlab qaytaradi, `GET /api/orders/:id` bittasini.
+Begona buyurtma uchun javob "ruxsat yo'q" emas, **404** — aks holda id
+terib, qaysi buyurtma mavjudligini bilib olish mumkin edi.
+
 ## Keyingi qadamlar
 
 - [x] Savat va wishlist (localStorage o'rniga)
-- [ ] Checkout: tranzaksiya ichida zaxira kamayishi, serverda narx hisobi
-      (`lib/pricing.ts` tayyor — `computeTotals` yetkazish usulini ham oladi)
-- [ ] Buyurtmalar tarixi va holat kuzatuvi
+- [x] Checkout: tranzaksiya ichida zaxira kamayishi, serverda narx hisobi
+- [x] Buyurtmalar tarixi (`GET /api/orders`, `GET /api/orders/:id`)
+- [ ] Frontend'ni ulash: `POST /api/orders`, `data/checkout.ts` va
+      `data/orders.ts` mock'larini olib tashlash
+- [ ] Buyurtma holatini kuzatish: admin bosqichni o'zgartirsa `OrderEvent`
 - [ ] Admin endpointlari (`requireAdmin` tayyor)
-- [ ] Testlar: pul va savat mantiqi qoplangan, route'lar hali yo'q
+- [ ] To'lov (Stripe) — `paidAt` va `payment*` maydonlari tayyor turibdi
+- [ ] Testlar: pul, savat va buyurtma mantiqi qoplangan, route'lar hali yo'q
 - [ ] OpenAPI hujjat

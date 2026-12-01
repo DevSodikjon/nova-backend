@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# API oqimini uchdan-uchiga sinaydi: auth, profil, manzil, savat, wishlist.
+# API oqimini uchdan-uchiga sinaydi: auth, profil, manzil, savat, wishlist, checkout.
+#
+# Checkout bo'limi haqiqiy buyurtma yaratadi va zaxirani kamaytiradi —
+# shuning uchun lokal DB'da ishlatish ma'qul (BASE standart holatda localhost).
 #
 #   ./scripts/smoke.sh <email> <parol>            — mavjud akkaunt
 #   ./scripts/smoke.sh <email> <parol> --signup   — yangi akkaunt yaratadi
@@ -253,6 +256,87 @@ else
   esac
 
   check 200 "DELETE /api/wishlist/:productId (tozalash)" -X DELETE "${AUTH[@]}" "$BASE/api/wishlist/$PRODUCT_ID"
+
+  # ── 8. Checkout ──────────────────────────────────────────────────
+  #
+  # DIQQAT: bu bo'lim HAQIQIY buyurtma yaratadi va zaxirani kamaytiradi.
+  # Buyurtmani API orqali o'chirib bo'lmaydi (ataylab: buyurtma tarixi
+  # yozuv bo'lib qolishi kerak), shuning uchun smoke'ni lokal DB'da
+  # ishlatish ma'qul — BASE standart holatda localhost.
+  echo
+  echo "Checkout:"
+  check 401 "GET /api/orders tokensiz" "$BASE/api/orders"
+  check 401 "POST /api/orders tokensiz" -X POST "${JSON[@]}" -d '{}' "$BASE/api/orders"
+
+  check 200 "GET /api/delivery-options (ommaviy)" "$BASE/api/delivery-options"
+  case "$LAST_BODY" in
+    *'"standard"'*'"express"'*'"next-day"'*) printf $'      \033[32m\xe2\x9c\x93\033[0m uchala usul va bepul chegara serverdan\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m\xe2\x9c\x97\033[0m yetkazish ro\'yxati kutilgandek emas\n'; fail=$((fail+1));;
+  esac
+
+  SHIP='"shipping":{"firstName":"Smoke","lastName":"Test","street":"1 Test Street","city":"New York","state":"NY","zip":"10013"}'
+
+  check 422 "POST /api/orders (bo'sh tana)" -X POST "${AUTH[@]}" "${JSON[@]}" -d '{}' "$BASE/api/orders"
+
+  check 422 "POST /api/orders (noma'lum yetkazish usuli)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"email\":\"smoke@example.com\",\"deliveryId\":\"teleport\",$SHIP}" "$BASE/api/orders"
+
+  # last4 maydoniga to'liq karta raqamini tiqib bo'lmasligi kerak
+  check 422 "POST /api/orders (last4 o'rniga to'liq karta)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"email\":\"smoke@example.com\",\"deliveryId\":\"standard\",$SHIP,\"payment\":{\"last4\":\"4242424242424242\"}}" \
+    "$BASE/api/orders"
+
+  check 409 "POST /api/orders (savat bo'sh)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"email\":\"smoke@example.com\",\"deliveryId\":\"standard\",$SHIP}" "$BASE/api/orders"
+
+  # Endi haqiqiy buyurtma: savatga bitta dona qo'shamiz
+  check 201 "POST /api/cart (checkout uchun 1 dona)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"variantId\":\"$VARIANT_ID\",\"qty\":1}" "$BASE/api/cart"
+
+  check 201 "POST /api/orders (buyurtma berildi)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"email\":\"smoke@example.com\",\"deliveryId\":\"express\",$SHIP,\"payment\":{\"brand\":\"Visa\",\"last4\":\"4242\",\"name\":\"Smoke Test\"}}" \
+    "$BASE/api/orders"
+
+  ORDER_ID=$(grep -o 'NVA-[0-9][0-9]*' <<<"$LAST_BODY" | head -1)
+  if [ -n "$ORDER_ID" ]; then
+    printf '      buyurtma: %s\n' "$ORDER_ID"
+    pass=$((pass+1))
+  else
+    printf $'      \033[31m\xe2\x9c\x97\033[0m buyurtma id topilmadi\n'; fail=$((fail+1))
+  fi
+
+  case "$LAST_BODY" in
+    *'"shipping":18'*) printf $'      \033[32m\xe2\x9c\x93\033[0m express narxi serverdan (18)\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m\xe2\x9c\x97\033[0m yetkazish narxi kutilgandek emas\n'; fail=$((fail+1));;
+  esac
+
+  case "$LAST_BODY" in
+    *'"paidAt":null'*) printf $'      \033[32m\xe2\x9c\x93\033[0m to\'lov hali yo\'q (paidAt bo\'sh)\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m\xe2\x9c\x97\033[0m paidAt kutilgandek emas\n'; fail=$((fail+1));;
+  esac
+
+  check 200 "GET /api/cart (buyurtmadan keyin bo'sh)" "${AUTH[@]}" "$BASE/api/cart"
+  case "$LAST_BODY" in
+    *'"count":0'*) printf $'      \033[32m\xe2\x9c\x93\033[0m savat buyurtmadan keyin tozalandi\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m\xe2\x9c\x97\033[0m savat tozalanmadi\n'; fail=$((fail+1));;
+  esac
+
+  check 409 "POST /api/orders (ikkinchi marta → dublikat yo'q)" -X POST "${AUTH[@]}" "${JSON[@]}" \
+    -d "{\"email\":\"smoke@example.com\",\"deliveryId\":\"standard\",$SHIP}" "$BASE/api/orders"
+
+  check 200 "GET /api/orders (tarix)" "${AUTH[@]}" "$BASE/api/orders"
+  case "$LAST_BODY" in
+    *"$ORDER_ID"*) printf $'      \033[32m\xe2\x9c\x93\033[0m buyurtma tarixda ko\'rinadi\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m\xe2\x9c\x97\033[0m buyurtma tarixda yo\'q\n'; fail=$((fail+1));;
+  esac
+
+  check 200 "GET /api/orders/:id" "${AUTH[@]}" "$BASE/api/orders/$ORDER_ID"
+  case "$LAST_BODY" in
+    *'"placed"'*) printf $'      \033[32m\xe2\x9c\x93\033[0m timeline birinchi bosqich bilan\n'; pass=$((pass+1));;
+    *) printf $'      \033[31m\xe2\x9c\x97\033[0m timeline bo\'sh\n'; fail=$((fail+1));;
+  esac
+
+  check 404 "GET /api/orders/:id (begona buyurtma)" "${AUTH[@]}" "$BASE/api/orders/NVA-00000"
 fi
 
 # ── Natija ─────────────────────────────────────────────────────────

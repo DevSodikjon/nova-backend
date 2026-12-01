@@ -8,6 +8,7 @@ import { logger } from "./lib/logger.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 import { forbidden } from "./lib/errors.js";
 import { healthRouter } from "./routes/health.js";
+import { ordersRouter } from "./routes/orders.js";
 import { meRouter } from "./routes/me.js";
 import { productsRouter } from "./routes/products.js";
 import { catalogRouter } from "./routes/catalog.js";
@@ -62,6 +63,9 @@ export function createApp() {
   // Savat va saqlanganlar: egasi bor resurslar, token talab qiladi
   app.use("/api/cart", cartRouter);
   app.use("/api/wishlist", wishlistRouter);
+  // Buyurtmalar: `/delivery-options` ommaviy, qolgani token talab qiladi —
+  // shuning uchun himoya router darajasida emas, har route'da.
+  app.use("/api", ordersRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
